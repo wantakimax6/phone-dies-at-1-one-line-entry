@@ -12,7 +12,7 @@
 //
 //   node main.ts
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,6 +37,17 @@ function validateLine(line: string): void {
   if (/[\n\r\u2028\u2029]/.test(line)) {
     throw new Error("entry must be a single line");
   }
+  // Trailing whitespace is invisible in the output file but still counts
+  // toward the 140-character limit, so reject it rather than trimming
+  // silently and changing what the author wrote.
+  if (line !== line.trimEnd()) {
+    throw new Error("entry must not end with whitespace");
+  }
+}
+
+function fail(message: string): never {
+  console.error(`error: ${message}`);
+  process.exit(1);
 }
 
 function outputDir(): string {
@@ -47,8 +58,25 @@ function outputDir(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "output");
 }
 
-validateLine(LINE);
+try {
+  validateLine(LINE);
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}
 
 const dir = outputDir();
 mkdirSync(dir, { recursive: true });
-writeFileSync(join(dir, "entry.txt"), LINE, "utf8");
+const outPath = join(dir, "entry.txt");
+writeFileSync(outPath, LINE, "utf8");
+
+// Read the file back and confirm what landed on disk is byte-identical
+// to the validated line: a truncated or mangled write must fail loudly
+// here instead of reaching the grader as a wrong entry.
+const written = readFileSync(outPath, "utf8");
+if (written !== LINE) {
+  fail(
+    `entry.txt on disk does not match the validated line ` +
+      `(wrote ${Array.from(LINE).length} chars, ` +
+      `read back ${Array.from(written).length} chars)`,
+  );
+}
